@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>PGVCL Dashboard - Data Updater (owner only)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#11141c;color:#eef1f7;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px}
+.box{max-width:640px;margin:0 auto;background:#1b212c;border:1px solid #2b3344;border-radius:22px;padding:20px}
+h1{font-size:20px;margin:0 0 6px}p{color:#9aa4b5;margin:6px 0 14px}
+ol{color:#9aa4b5;padding-left:20px}
+label{display:block;margin:14px 0 6px;font-weight:600}
+input[type=text]{width:100%;padding:10px 12px;border-radius:12px;border:1px solid #2b3344;background:#151a24;color:#eef1f7;font:inherit}
+input[type=file]{width:100%;padding:10px;border:1px dashed #d4166f;border-radius:12px;background:#151a24;color:#eef1f7}
+button{margin-top:16px;background:linear-gradient(135deg,#d4166f,#ff3d8b);color:#fff;border:0;border-radius:999px;padding:12px 22px;font:700 15px system-ui,sans-serif;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}th,td{padding:6px 8px;border-bottom:1px solid #2b3344;text-align:left}
+.ok{color:#34d399}.err{color:#fb7185}
+</style></head><body><div class="box">
+<h1>Data Updater (owner only)</h1>
+<p>Turns the updated Excel file into <b>data.json</b>, the file the dashboard reads. Nothing is uploaded from here; the file stays on your device.</p>
+<ol><li>Choose the updated <b>Pending_Complaints.xlsx</b></li><li>Check the summary below</li><li>Tap <b>Download data.json</b></li><li>On GitHub, upload it to the repository and replace the old data.json</li></ol>
+<label for="f">1. Excel file</label><input type="file" id="f" accept=".xlsx,.xls">
+<label for="dt">2. "Data as of" text shown on the dashboard</label><input type="text" id="dt">
+<div id="out"></div>
+<button id="dl" disabled>Download data.json</button>
+</div>
+<script>
+const MD=["APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC","JAN","FEB","MAR"];
+const CN0={RCC:"Rajkot City",RRC:"Rajkot Rural",MRB:"Morbi",PBR:"Porbandar",JMN:"Jamnagar",BHJ:"Bhuj",ANJ:"Anjar",JND:"Junagadh",AMR:"Amreli",BTD:"Botad",BVN:"Bhavnagar",SNR:"Surendranagar"};
+function parseWB(wb){
+  const ws=wb.Sheets[wb.SheetNames[0]],R=XLSX.utils.sheet_to_json(ws,{header:1,defval:null});
+  const isSr=v=>String(v==null?"":v).trim().toLowerCase()==="sr no.";
+  const hr=R.findIndex(r=>r&&r.some(isSr));
+  if(hr<0)throw new Error("couldn't find the \"Sr No.\" header row - is this the Pending Complaints file?");
+  let TR=[];for(let i=hr-1;i>=0;i--){if(R[i]&&R[i].some(v=>v!=null&&String(v).trim())){TR=R[i];break}}
+  const starts=[];R[hr].forEach((v,c)=>{if(isSr(v))starts.push(c)});
+  const d={},ks=[];let mm=null;
+  starts.forEach((c,bi)=>{
+    const title=String(TR[c]==null?"":TR[c]).trim()||("Block "+(bi+1));
+    if(/general|vip/i.test(title))return;
+    if(!mm)mm=Array.from({length:12},(_,i)=>String(R[hr][c+2+i]||MD[i]).trim().toUpperCase());
+    const o={};
+    for(let r=hr+1;r<R.length;r++){
+      const row=R[r];if(!row)break;
+      if(String(row[c]==null?"":row[c]).trim().toLowerCase()==="total")break;
+      const code=String(row[c+1]==null?"":row[c+1]).trim();if(!code)continue;
+      o[code]=Array.from({length:12},(_,i)=>Number(row[c+2+i])||0);
+      if(!ks.includes(code))ks.push(code);
+    }
+    if(Object.keys(o).length)d[title]=o;
+  });
+  if(!Object.keys(d).length)throw new Error("no complaint tables found");
+  Object.keys(d).forEach(t=>ks.forEach(k=>{if(!d[t][k])d[t][k]=Array(12).fill(0)}));
+  return {D:d,K:ks,M:mm||MD};
+}
+
+const out=document.getElementById("out"),dl=document.getElementById("dl"),dt=document.getElementById("dt");
+dt.value=new Date().toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric"});
+let JSONTXT="";
+document.getElementById("f").onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;dl.disabled=true;out.innerHTML="Reading...";
+  try{
+    const r=parseWB(XLSX.read(await f.arrayBuffer(),{type:"array"}));
+    const names={};r.K.forEach(k=>names[k]=CN0[k]||k);
+    const cats=Object.keys(r.D),tot=c=>Object.values(r.D[c]).reduce((s,a)=>s+a.reduce((x,y)=>x+y,0),0);
+    const mo=r.M.map((m,i)=>i).filter(i=>cats.some(c=>Object.values(r.D[c]).some(a=>a[i]>0)));
+    const grand=cats.reduce((s,c)=>s+tot(c),0);
+    out.innerHTML='<p class="ok">Read OK: '+r.K.length+' circles, '+cats.length+' categories, months '+(mo.length?r.M[mo[0]]+" to "+r.M[mo[mo.length-1]]:"none")+'.</p><table><tr><th>Category</th><th>Pending</th></tr>'+cats.map(c=>'<tr><td>'+c+'</td><td>'+tot(c)+'</td></tr>').join("")+'<tr><td><b>Total</b></td><td><b>'+grand+'</b></td></tr></table><p>Compare these totals with your Excel before uploading.</p>';
+    const unk=r.K.filter(k=>!CN0[k]);if(unk.length)out.innerHTML+='<p class="err">Unknown circle codes (shown by code): '+unk.join(", ")+'</p>';
+    JSONTXT=JSON.stringify({updated:dt.value,source:f.name,months:r.M,circles:r.K,names,data:r.D});dl.disabled=false;
+  }catch(err){out.innerHTML='<p class="err">Could not read the file: '+(err.message||err)+'</p>';JSONTXT=""}
+};
+dl.onclick=()=>{
+  try{const j=JSON.parse(JSONTXT);j.updated=dt.value;JSONTXT=JSON.stringify(j)}catch(e){}
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSONTXT],{type:"application/json"}));a.download="data.json";document.body.appendChild(a);a.click();a.remove();
+};
+</script></body></html>
